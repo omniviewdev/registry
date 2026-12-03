@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -291,6 +292,47 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 }
 
 // ─── Tests ──────────────────────────────────────────
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestClient_DefaultMarketplace(t *testing.T) {
+	client := NewClient(WithHTTPClient(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if want := "https://mkt.omniview.dev/v1/health"; r.URL.String() != want {
+			t.Errorf("health request: got %s, want %s", r.URL, want)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"success":true,"data":{"status":"ok"}}`)),
+		}, nil
+	})}))
+	if _, err := client.Health(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClient_ListPluginsSummary(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/plugins" || r.URL.Query().Get("summary") != "true" || r.URL.Query().Get("page") != "2" {
+			t.Errorf("unexpected catalog request: %s", r.URL)
+		}
+		writeJSON(w, map[string]interface{}{
+			"success":    true,
+			"data":       []map[string]string{{"id": "test-plugin", "latest_version": "1.2.0"}},
+			"pagination": map[string]int{"page": 2, "total_pages": 3},
+		})
+	}))
+	defer srv.Close()
+
+	result, err := NewClient(WithBaseURL(srv.URL)).ListPlugins(context.Background(), &ListOptions{Page: 2, Summary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Items) != 1 || result.Items[0].LatestVersion != "1.2.0" || result.Pagination.TotalPages != 3 {
+		t.Fatalf("unexpected catalog response: %+v", result)
+	}
+}
 
 func TestClient_Health(t *testing.T) {
 	srv := fakeAPI(t)
