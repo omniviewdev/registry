@@ -318,8 +318,12 @@ func TestClient_ListPluginsSummary(t *testing.T) {
 			t.Errorf("unexpected catalog request: %s", r.URL)
 		}
 		writeJSON(w, map[string]interface{}{
-			"success":    true,
-			"data":       []map[string]string{{"id": "test-plugin", "latest_version": "1.2.0"}},
+			"success": true,
+			"data": []map[string]interface{}{
+				{"id": "test-plugin", "latest_version": "1.2.0", "latest_release_at": "2026-01-02T03:04:05Z"},
+				{"id": "unknown-release-time", "latest_release_at": nil, "updated_at": "2026-02-03T00:00:00Z"},
+				{"id": "older-server", "updated_at": "2026-02-03T00:00:00Z"},
+			},
 			"pagination": map[string]int{"page": 2, "total_pages": 3},
 		})
 	}))
@@ -329,8 +333,17 @@ func TestClient_ListPluginsSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Items) != 1 || result.Items[0].LatestVersion != "1.2.0" || result.Pagination.TotalPages != 3 {
+	if len(result.Items) != 3 || result.Items[0].LatestVersion != "1.2.0" || result.Pagination.TotalPages != 3 {
 		t.Fatalf("unexpected catalog response: %+v", result)
+	}
+	want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if got := result.Items[0].LatestReleaseAt; got == nil || !got.Equal(want) {
+		t.Errorf("LatestReleaseAt = %v, want %v", got, want)
+	}
+	for _, plugin := range result.Items[1:] {
+		if plugin.LatestReleaseAt != nil {
+			t.Errorf("%s: LatestReleaseAt = %v, want nil", plugin.ID, plugin.LatestReleaseAt)
+		}
 	}
 }
 

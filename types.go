@@ -26,6 +26,9 @@ type Plugin struct {
 	Author        PluginAuthor   `json:"author"`
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`
+
+	// LatestReleaseAt is the publication time of LatestVersion in a catalog summary, when known.
+	LatestReleaseAt *time.Time `json:"latest_release_at"`
 }
 
 // PluginAuthor identifies the author of a plugin.
