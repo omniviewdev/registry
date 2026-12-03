@@ -129,7 +129,7 @@ func (c *Client) DownloadPlugin(ctx context.Context, pluginID, version string) (
 	}
 
 	// 7. Verify signature
-	if err := VerifyArtifactSignature(checksum, artifact.Signature); err != nil {
+	if err := c.VerifyArtifactSignature(checksum, artifact.Signature); err != nil {
 		os.Remove(tmpPath)
 		return "", fmt.Errorf("signature verification failed: %w", err)
 	}

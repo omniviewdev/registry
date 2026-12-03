@@ -16,45 +16,47 @@ const (
 
 // Client is the registry API client.
 type Client struct {
-	baseURL    string
-	token      string
-	apiKey     string
-	httpClient *http.Client
+	baseURL          string
+	token            string
+	apiKey           string
+	httpClient       *http.Client
+	verificationKeys []verificationKey
 }
 
-// Option configures the Client.
-type Option func(*Client)
+// Option configures a new Client. Options cannot be applied to an existing client.
+type Option struct{ apply func(*Client) }
 
 // WithBaseURL sets the API base URL.
 func WithBaseURL(url string) Option {
-	return func(c *Client) { c.baseURL = url }
+	return Option{func(c *Client) { c.baseURL = url }}
 }
 
 // WithToken sets the JWT bearer token for authenticated requests.
 func WithToken(token string) Option {
-	return func(c *Client) { c.token = token }
+	return Option{func(c *Client) { c.token = token }}
 }
 
 // WithAPIKey sets the API key for publisher-scoped requests.
 func WithAPIKey(key string) Option {
-	return func(c *Client) { c.apiKey = key }
+	return Option{func(c *Client) { c.apiKey = key }}
 }
 
 // WithHTTPClient sets a custom HTTP client.
 func WithHTTPClient(hc *http.Client) Option {
-	return func(c *Client) { c.httpClient = hc }
+	return Option{func(c *Client) { c.httpClient = hc }}
 }
 
 // NewClient creates a new registry API client.
 func NewClient(opts ...Option) *Client {
 	c := &Client{
-		baseURL: defaultBaseURL,
+		baseURL:          defaultBaseURL,
+		verificationKeys: defaultVerificationKeys,
 		httpClient: &http.Client{
 			Timeout: defaultTimeout,
 		},
 	}
 	for _, o := range opts {
-		o(c)
+		o.apply(c)
 	}
 	return c
 }

@@ -1,130 +1,148 @@
 package registry
 
 import (
+	"bytes"
+	"context"
 	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
 	"testing"
+	"time"
 )
 
-// swapPublicKey replaces the package-level public key for testing and returns a restore function.
-func swapPublicKey(t *testing.T, pub ed25519.PublicKey) {
-	t.Helper()
-	original, originalExtra := omniviewPublicKey, additionalKeys
-	omniviewPublicKey, additionalKeys = pub, nil
-	t.Cleanup(func() { omniviewPublicKey, additionalKeys = original, originalExtra })
+func signatureFixtureKey(seed byte) (ed25519.PublicKey, ed25519.PrivateKey) {
+	raw := [ed25519.SeedSize]byte{seed}
+	private := ed25519.NewKeyFromSeed(raw[:])
+	return private.Public().(ed25519.PublicKey), private
 }
 
-func TestVerifyAdditionalKey(t *testing.T) {
-	primary, _, _ := ed25519.GenerateKey(rand.Reader)
-	extraPub, extraPriv, _ := ed25519.GenerateKey(rand.Reader)
-	swapPublicKey(t, primary)
+func fixtureSignature(private ed25519.PrivateKey, checksum string) string {
+	return base64.StdEncoding.EncodeToString(ed25519.Sign(private, []byte(checksum)))
+}
 
-	checksum := "abc123"
-	sigB64 := base64.StdEncoding.EncodeToString(ed25519.Sign(extraPriv, []byte(checksum)))
-
-	if err := VerifyArtifactSignature(checksum, sigB64); err != ErrInvalidSignature {
-		t.Fatalf("expected ErrInvalidSignature before the key is added, got: %v", err)
-	}
-	if err := AddPublicKey(hex.EncodeToString(extraPub)); err != nil {
-		t.Fatal(err)
-	}
-	if err := AddPublicKey(hex.EncodeToString(extraPub)); err != nil {
-		t.Fatal(err)
-	}
-	if got := TrustedPublicKeys(); len(got) != 2 || got[1] != hex.EncodeToString(extraPub) {
-		t.Fatalf("unexpected trusted keys: %v", got)
-	}
-	if err := VerifyArtifactSignature(checksum, sigB64); err != nil {
-		t.Fatalf("expected signature from additional key to pass: %v", err)
-	}
-
-	// Replacing the primary key keeps the additional keys.
-	newPrimary, _, _ := ed25519.GenerateKey(rand.Reader)
-	if err := SetPublicKey(hex.EncodeToString(newPrimary)); err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyArtifactSignature(checksum, sigB64); err != nil {
-		t.Fatalf("expected additional key to survive SetPublicKey: %v", err)
+func TestClientVerifyArtifactSignature(t *testing.T) {
+	primary, private := signatureFixtureKey(1)
+	_, otherPrivate := signatureFixtureKey(2)
+	client := NewClient(WithVerificationKey(primary))
+	const checksum = "abc123"
+	sig := fixtureSignature(private, checksum)
+	for _, tc := range []struct {
+		name, checksum, sig string
+		want               error
+	}{
+		{"valid", checksum, sig, nil},
+		{"unsigned", checksum, "", ErrUnsignedArtifact},
+		{"wrong key", checksum, fixtureSignature(otherPrivate, checksum), ErrInvalidSignature},
+		{"tampered checksum", "tampered", sig, ErrInvalidSignature},
+		{"malformed base64", checksum, "not-valid-base64!!!", ErrInvalidSignature},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := client.VerifyArtifactSignature(tc.checksum, tc.sig); !errors.Is(err, tc.want) {
+				t.Errorf("verification error = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }
 
-func TestAddPublicKeyRejectsBadInput(t *testing.T) {
-	for _, in := range []string{"", "zz", "abcd"} {
-		if err := AddPublicKey(in); err == nil {
-			t.Errorf("AddPublicKey(%q): expected error", in)
+func TestEmbeddedVerificationKeys(t *testing.T) {
+	primary, primaryPrivate := signatureFixtureKey(1)
+	fallback, fallbackPrivate := signatureFixtureKey(2)
+	fallbackHex := hex.EncodeToString(fallback)
+	client := &Client{verificationKeys: embeddedVerificationKeys(hex.EncodeToString(primary), fallbackHex)}
+	for _, private := range []ed25519.PrivateKey{primaryPrivate, fallbackPrivate} {
+		const checksum = "abc123"
+		if err := client.VerifyArtifactSignature(checksum, fixtureSignature(private, checksum)); err != nil {
+			t.Fatalf("embedded signature rejected: %v", err)
 		}
 	}
 }
 
-func TestVerifyValidSignature(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+func TestDownloadPluginUsesClientTrust(t *testing.T) {
+	keyA, privateA := signatureFixtureKey(1)
+	keyB, privateB := signatureFixtureKey(2)
+	data := []byte("test artifact")
+	hash := sha256.Sum256(data)
+	checksum := hex.EncodeToString(hash[:])
+	signatures := map[string]string{"1.0.0": fixtureSignature(privateA, checksum), "2.0.0": fixtureSignature(privateB, checksum)}
+	platform := CurrentPlatform()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/plugins/test-plugin/versions/{version}", func(w http.ResponseWriter, r *http.Request) {
+		artifact := Artifact{Checksum: checksum, Signature: signatures[r.PathValue("version")], Size: int64(len(data))}
+		writeJSON(w, map[string]any{"success": true, "data": PluginVersion{Artifacts: map[string]Artifact{platform: artifact}}})
+	})
+	mux.HandleFunc("GET /v1/plugins/test-plugin/download/{version}/{arch}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://"+r.Host+"/artifact", http.StatusFound)
+	})
+	mux.HandleFunc("GET /artifact", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "artifact", time.Time{}, bytes.NewReader(data))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	defaultKeys := NewClient().TrustedPublicKeys()
+	for _, expected := range []string{OmniviewPublicKeyHex, marketplacePublicKeyHex} {
+		if !slices.Contains(defaultKeys, expected) {
+			t.Fatalf("embedded key absent from default trust: %q", expected)
+		}
 	}
-	swapPublicKey(t, pub)
-
-	checksum := "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-	sig := ed25519.Sign(priv, []byte(checksum))
-	sigB64 := base64.StdEncoding.EncodeToString(sig)
-
-	if err := VerifyArtifactSignature(checksum, sigB64); err != nil {
-		t.Fatalf("expected valid signature to pass: %v", err)
+	base := WithBaseURL(server.URL)
+	optA := WithVerificationKey(keyA)
+	clientA := NewClient(base, optA)
+	clientB := NewClient(base, WithVerificationKey(keyB))
+	copy(keyA, keyB)
+	reset := NewClient(base, optA, WithVerificationKey(nil))
+	omitted := NewClient(base)
+	for _, client := range []*Client{reset, omitted} {
+		if got := client.TrustedPublicKeys(); !slices.Equal(got, defaultKeys) {
+			t.Fatalf("after custom clients, default trust = %v, want %v", got, defaultKeys)
+		}
 	}
-}
-
-func TestVerifyEmptySignature(t *testing.T) {
-	err := VerifyArtifactSignature("checksum", "")
-	if err != ErrUnsignedArtifact {
-		t.Fatalf("expected ErrUnsignedArtifact, got: %v", err)
+	invalid := NewClient(base, WithVerificationKey(keyB[:1]))
+	if got := invalid.TrustedPublicKeys(); len(got) != 0 {
+		t.Fatalf("malformed custom key must not fall back to %v", got)
 	}
-}
 
-func TestVerifyWrongKey(t *testing.T) {
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	otherPub, _, _ := ed25519.GenerateKey(rand.Reader)
-	swapPublicKey(t, otherPub)
-
-	checksum := "abc123"
-	sig := ed25519.Sign(priv, []byte(checksum))
-	sigB64 := base64.StdEncoding.EncodeToString(sig)
-
-	if err := VerifyArtifactSignature(checksum, sigB64); err == nil {
-		t.Fatal("expected verification to fail with wrong key")
-	}
-}
-
-func TestVerifyTamperedChecksum(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	swapPublicKey(t, pub)
-
-	sig := ed25519.Sign(priv, []byte("original"))
-	sigB64 := base64.StdEncoding.EncodeToString(sig)
-
-	if err := VerifyArtifactSignature("tampered", sigB64); err == nil {
-		t.Fatal("expected verification to fail for tampered checksum")
-	}
-}
-
-func TestVerifyMalformedBase64(t *testing.T) {
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	swapPublicKey(t, pub)
-
-	err := VerifyArtifactSignature("checksum", "not-valid-base64!!!")
-	if err == nil {
-		t.Fatal("expected error for malformed base64")
-	}
-}
-
-func TestPublicKeyHexDecode(t *testing.T) {
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	h := hex.EncodeToString(pub)
-	decoded, err := hex.DecodeString(h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(decoded) != ed25519.PublicKeySize {
-		t.Fatalf("expected %d bytes, got %d", ed25519.PublicKeySize, len(decoded))
+	for _, tc := range []struct {
+		name   string
+		client *Client
+		accept string
+		reject []string
+	}{
+		{"client A", clientA, "1.0.0", []string{"2.0.0"}},
+		{"client B", clientB, "2.0.0", []string{"1.0.0"}},
+		{"reset", reset, "", []string{"1.0.0", "2.0.0"}},
+		{"omitted", omitted, "", []string{"1.0.0", "2.0.0"}},
+		{"malformed", invalid, "", []string{"1.0.0", "2.0.0"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			download := func(version string) (string, error) {
+				path, err := tc.client.DownloadPlugin(context.Background(), "test-plugin", version)
+				if path != "" {
+					t.Cleanup(func() { _ = os.Remove(path) })
+				}
+				return path, err
+			}
+			if tc.accept != "" {
+				path, err := download(tc.accept)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, data) {
+					t.Fatalf("verified download = %q, %v", got, err)
+				}
+			}
+			for _, version := range tc.reject {
+				if path, err := download(version); path != "" || !errors.Is(err, ErrInvalidSignature) {
+					t.Errorf("download %s = %q, %v; want signature rejection", version, path, err)
+				}
+			}
+		})
 	}
 }
