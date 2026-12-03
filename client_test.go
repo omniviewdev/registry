@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,10 +75,11 @@ func fakeAPI(t *testing.T) *httptest.Server {
 			"success": true,
 			"data": []map[string]interface{}{
 				{
-					"id":        "ver-1",
-					"plugin_id": "test-plugin",
-					"version":   "1.0.0",
-					"visible":   true,
+					"id":           "ver-1",
+					"plugin_id":    "test-plugin",
+					"version":      "1.0.0",
+					"visible":      true,
+					"capabilities": []string{"resource", "resource/watch"},
 					"artifacts": map[string]interface{}{
 						"darwin_arm64": map[string]interface{}{
 							"checksum":     "abc123",
@@ -87,11 +89,13 @@ func fakeAPI(t *testing.T) *httptest.Server {
 						},
 					},
 				},
+				{"version": "0.9.0", "capabilities": []string{}},
+				{"version": "0.8.0", "capabilities": nil},
 			},
 			"pagination": map[string]interface{}{
 				"page":        1,
 				"per_page":    10,
-				"total":       1,
+				"total":       3,
 				"total_pages": 1,
 			},
 		})
@@ -102,10 +106,11 @@ func fakeAPI(t *testing.T) *httptest.Server {
 		writeJSON(w, map[string]interface{}{
 			"success": true,
 			"data": map[string]interface{}{
-				"id":        "ver-1",
-				"plugin_id": "test-plugin",
-				"version":   "1.0.0",
-				"visible":   true,
+				"id":           "ver-1",
+				"plugin_id":    "test-plugin",
+				"version":      "1.0.0",
+				"visible":      true,
+				"capabilities": []string{"resource", "resource/watch"},
 				"artifacts": map[string]interface{}{
 					"darwin_arm64": map[string]interface{}{
 						"checksum":     "abc123",
@@ -446,12 +451,21 @@ func TestClient_ListVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListVersions() error: %v", err)
 	}
-	if len(result.Items) != 1 {
-		t.Fatalf("expected 1 version, got %d", len(result.Items))
+	if len(result.Items) != 3 {
+		t.Fatalf("expected 3 versions, got %d", len(result.Items))
 	}
 	v := result.Items[0]
 	if v.Version != "1.0.0" {
 		t.Fatalf("expected version 1.0.0, got %s", v.Version)
+	}
+	if !slices.Equal(v.Capabilities, []string{"resource", "resource/watch"}) {
+		t.Errorf("version declarations = %v", v.Capabilities)
+	}
+	if empty := result.Items[1].Capabilities; empty == nil || len(empty) != 0 {
+		t.Errorf("known-empty declarations = %#v", empty)
+	}
+	if unknown := result.Items[2].Capabilities; unknown != nil {
+		t.Errorf("unrecorded declarations = %#v, want nil", unknown)
 	}
 	if len(v.Artifacts) == 0 {
 		t.Fatal("expected artifacts map to be populated")
@@ -479,6 +493,9 @@ func TestClient_GetVersion(t *testing.T) {
 	}
 	if v.Version != "1.0.0" {
 		t.Fatalf("expected 1.0.0, got %s", v.Version)
+	}
+	if !slices.Equal(v.Capabilities, []string{"resource", "resource/watch"}) {
+		t.Errorf("version detail declarations = %v", v.Capabilities)
 	}
 	if v.Artifacts == nil {
 		t.Fatal("expected artifacts")

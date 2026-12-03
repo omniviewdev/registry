@@ -48,7 +48,7 @@ type PluginVersion struct {
 	Changelog     string              `json:"changelog"`
 	MinIDEVersion string              `json:"min_ide_version"`
 	MaxIDEVersion string              `json:"max_ide_version"`
-	Capabilities  []string            `json:"capabilities"`
+	Capabilities  []string            `json:"capabilities"` // Declaration IDs, not grants. Nil means unrecorded; [] means none.
 	Visible       bool                `json:"visible"`
 	Artifacts     map[string]Artifact `json:"artifacts,omitempty"`
 	CreatedAt     time.Time           `json:"created_at"`
