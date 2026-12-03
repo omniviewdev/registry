@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	defaultBaseURL = "https://marketplace.omniview.dev"
+	defaultBaseURL = "https://mkt.omniview.dev"
 	defaultTimeout = 30 * time.Second
 )
 
