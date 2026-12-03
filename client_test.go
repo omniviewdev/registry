@@ -497,6 +497,9 @@ func TestClient_GetVersion(t *testing.T) {
 	if !slices.Equal(v.Capabilities, []string{"resource", "resource/watch"}) {
 		t.Errorf("version detail declarations = %v", v.Capabilities)
 	}
+	if v.PublishedAt != nil {
+		t.Errorf("legacy version detail publication time = %v, want nil", v.PublishedAt)
+	}
 	if v.Artifacts == nil {
 		t.Fatal("expected artifacts")
 	}
@@ -735,10 +738,18 @@ func TestClient_ReleaseChannels(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/plugins/test-plugin/versions":
-			if got := r.URL.Query().Get("channel"); got != "feature-abc" {
-				t.Errorf("channel = %q", got)
+			query := r.URL.Query()
+			if query.Get("channel") != "feature-abc" || query.Get("summary") != "true" || query.Get("per_page") != "8" {
+				t.Errorf("unexpected version summary request: %s", r.URL)
 			}
-			writeJSON(w, map[string]interface{}{"success": true, "data": []map[string]string{{"version": "1.0.1-feature-abc.1.1", "channel": "feature-abc"}}})
+			writeJSON(w, map[string]any{"success": true, "data": []map[string]any{{
+				"version":         "1.0.1-feature-abc.1.1",
+				"channel":         "feature-abc",
+				"published_at":    "2026-01-02T03:04:05Z",
+				"min_ide_version": "1.2.3",
+				"capabilities":    []string{"resource"},
+				"artifacts":       map[string]Artifact{"linux_arm64": {Checksum: "fixture-digest"}},
+			}}})
 		case "/v1/plugins/test-plugin/channels":
 			writeJSON(w, map[string]interface{}{"success": true, "data": []map[string]string{{"channel": "feature-abc", "branch": "feature/abc", "status": "active", "created_at": "2026-01-01T00:00:00Z"}}})
 		default:
@@ -747,9 +758,20 @@ func TestClient_ReleaseChannels(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewClient(WithBaseURL(srv.URL))
-	versions, err := c.ListVersions(context.Background(), "test-plugin", &ListOptions{Channel: "feature-abc"})
+	versions, err := c.ListVersions(context.Background(), "test-plugin", &ListOptions{
+		Channel: "feature-abc", Summary: true, PerPage: 8,
+	})
 	if err != nil || len(versions.Items) != 1 || versions.Items[0].Channel != "feature-abc" {
 		t.Fatalf("versions = %#v, error = %v", versions, err)
+	}
+	version := versions.Items[0]
+	wantPublished := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if version.PublishedAt == nil || !version.PublishedAt.Equal(wantPublished) {
+		t.Errorf("summary publication time = %v, want %v", version.PublishedAt, wantPublished)
+	}
+	if version.MinIDEVersion != "1.2.3" || version.Artifacts["linux_arm64"].Checksum != "fixture-digest" ||
+		!slices.Equal(version.Capabilities, []string{"resource"}) {
+		t.Errorf("summary decision fields = %#v", version)
 	}
 	channels, err := c.ListChannels(context.Background(), "test-plugin")
 	if err != nil || len(channels) != 1 || channels[0].Channel != "feature-abc" || channels[0].Branch != "feature/abc" || channels[0].CreatedAt.IsZero() {

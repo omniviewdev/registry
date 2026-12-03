@@ -53,6 +53,9 @@ type PluginVersion struct {
 	Artifacts     map[string]Artifact `json:"artifacts,omitempty"`
 	CreatedAt     time.Time           `json:"created_at"`
 	UpdatedAt     time.Time           `json:"updated_at"`
+
+	// PublishedAt is the recorded publication time, if known.
+	PublishedAt *time.Time `json:"published_at"`
 }
 
 // Artifact represents a platform-specific build artifact.

@@ -19,7 +19,8 @@ type ListOptions struct {
 	Status         string
 	PluginID       string
 	Channel        string
-	// Summary omits README and nested version bodies from the public plugin catalog.
+	// Summary requests compact plugin catalogs or version lists. Plugin summaries omit
+	// README and nested versions; version summaries omit release notes.
 	Summary bool
 }
 
