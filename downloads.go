@@ -80,6 +80,9 @@ func (c *Client) DownloadPlugin(ctx context.Context, pluginID, version string) (
 	if version == "" {
 		return "", fmt.Errorf("%w: plugin %q", ErrEmptyVersion, pluginID)
 	}
+	if len(c.verificationKeys) == 0 {
+		return "", fmt.Errorf("no trusted verification keys: %w", ErrInvalidSignature)
+	}
 
 	// 1. Get version info with artifacts
 	v, err := c.GetVersion(ctx, pluginID, version)

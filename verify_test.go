@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -63,6 +64,83 @@ func TestEmbeddedVerificationKeys(t *testing.T) {
 	}
 }
 
+// The public manifest for kubernetes 0.8.2 (darwin_arm64) carries this signature.
+// Keeping only the checksum and signature lets trust tests run offline.
+const (
+	rotationChecksum  = "399006201508361d835e6dbb2624a93449dfe3390aa9ead98da10adcf9312972"
+	rotationSignature = "XbgCG6DLCGA2sSnIXTOJQwLsYBmiRoQPVclE48UQEnEAj81yyVD8bsVWfaOSqZ/tXF1qHJvDDGNeksSXufHMCg=="
+)
+
+func TestMarketplaceRotationTrust(t *testing.T) {
+	privatePrimary, _ := signatureFixtureKey(1)
+	privateHex := hex.EncodeToString(privatePrimary)
+	pin := WithVerificationKey(privatePrimary)
+	rotationConfigured := func(key string) bool {
+		return strings.EqualFold(strings.TrimSpace(key), marketplacePublicKeyHex)
+	}
+	var defaultErr error = ErrInvalidSignature
+	if strings.EqualFold(strings.TrimSpace(OmniviewPublicKeyHex), stockPrimaryPublicKeyHex) ||
+		rotationConfigured(OmniviewPublicKeyHex) ||
+		slices.ContainsFunc(strings.Split(AdditionalPublicKeysHex, ","), rotationConfigured) {
+		defaultErr = nil
+	}
+	for _, tc := range []struct {
+		name   string
+		client *Client
+		want   error
+	}{
+		{"stock primary", &Client{verificationKeys: embeddedVerificationKeys(stockPrimaryPublicKeyHex, "")}, nil},
+		{"private linker primary", &Client{verificationKeys: embeddedVerificationKeys(privateHex, "")}, ErrInvalidSignature},
+		{"explicit linker fallback", &Client{verificationKeys: embeddedVerificationKeys(privateHex, marketplacePublicKeyHex)}, nil},
+		{"custom pin", NewClient(pin), ErrInvalidSignature},
+		{"default client", NewClient(), defaultErr},
+		{"reset", NewClient(pin, WithVerificationKey(nil)), defaultErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.client.VerifyArtifactSignature(rotationChecksum, rotationSignature); !errors.Is(err, tc.want) {
+				t.Fatalf("rotation signature verification = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestInvalidVerificationPinsFailClosed(t *testing.T) {
+	identity := [ed25519.PublicKeySize]byte{1}
+	for _, tc := range []struct {
+		name string
+		key  ed25519.PublicKey
+	}{
+		{"wrong length", []byte{1}},
+		{"invalid encoding", bytes.Repeat([]byte{0xff}, ed25519.PublicKeySize)},
+		{"identity", identity[:]},
+		{"other low order", make([]byte, ed25519.PublicKeySize)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewClient(WithVerificationKey(tc.key))
+			if keys := client.TrustedPublicKeys(); len(keys) != 0 {
+				t.Fatalf("invalid custom pin left keys trusted: %v", keys)
+			}
+			if err := client.VerifyArtifactSignature(rotationChecksum, rotationSignature); !errors.Is(err, ErrInvalidSignature) {
+				t.Fatalf("invalid custom pin did not reject signature: %v", err)
+			}
+			encoded := hex.EncodeToString(tc.key)
+			rejectEmbedded := func(t *testing.T, primary, additional string) {
+				t.Helper()
+				defer func() {
+					if recover() == nil {
+						t.Error("invalid linker pin was accepted")
+					}
+				}()
+				embeddedVerificationKeys(primary, additional)
+			}
+			t.Run("linker primary", func(t *testing.T) { rejectEmbedded(t, encoded, "") })
+			t.Run("linker fallback", func(t *testing.T) {
+				rejectEmbedded(t, stockPrimaryPublicKeyHex, encoded)
+			})
+		})
+	}
+}
+
 func TestDownloadPluginUsesClientTrust(t *testing.T) {
 	keyA, privateA := signatureFixtureKey(1)
 	keyB, privateB := signatureFixtureKey(2)
@@ -86,16 +164,16 @@ func TestDownloadPluginUsesClientTrust(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	defaultKeys := NewClient().TrustedPublicKeys()
-	for _, expected := range []string{OmniviewPublicKeyHex, marketplacePublicKeyHex} {
-		if !slices.Contains(defaultKeys, expected) {
-			t.Fatalf("embedded key absent from default trust: %q", expected)
-		}
+	primary := mustDecodePublicKey(OmniviewPublicKeyHex)
+	if len(defaultKeys) == 0 || defaultKeys[0] != hex.EncodeToString(primary[:]) {
+		t.Fatalf("compiled primary absent from default trust: %v", defaultKeys)
 	}
 	base := WithBaseURL(server.URL)
 	optA := WithVerificationKey(keyA)
 	clientA := NewClient(base, optA)
 	clientB := NewClient(base, WithVerificationKey(keyB))
 	copy(keyA, keyB)
+	savedOption := NewClient(base, optA)
 	reset := NewClient(base, optA, WithVerificationKey(nil))
 	omitted := NewClient(base)
 	for _, client := range []*Client{reset, omitted} {
@@ -115,6 +193,7 @@ func TestDownloadPluginUsesClientTrust(t *testing.T) {
 		reject []string
 	}{
 		{"client A", clientA, "1.0.0", []string{"2.0.0"}},
+		{"saved option after input mutation", savedOption, "1.0.0", []string{"2.0.0"}},
 		{"client B", clientB, "2.0.0", []string{"1.0.0"}},
 		{"reset", reset, "", []string{"1.0.0", "2.0.0"}},
 		{"omitted", omitted, "", []string{"1.0.0", "2.0.0"}},

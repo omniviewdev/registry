@@ -1,23 +1,29 @@
 package registry
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+
+	"filippo.io/edwards25519"
 )
 
 // OmniviewPublicKeyHex is the hex-encoded primary Ed25519 public key.
 // It can be overridden at build time with -ldflags -X.
-var OmniviewPublicKeyHex = "c84100654c6c0d42e8a86f16253a21b7f01b8e914d83ba07ce072f086a8add31"
+var OmniviewPublicKeyHex = stockPrimaryPublicKeyHex
 
 // AdditionalPublicKeysHex is a comma-separated list of Ed25519 public keys
 // to trust by default. It can be set at build time with -ldflags -X.
 var AdditionalPublicKeysHex = ""
 
-// The default marketplace also signs with this rotation key.
+const stockPrimaryPublicKeyHex = "c84100654c6c0d42e8a86f16253a21b7f01b8e914d83ba07ce072f086a8add31"
+
+// Only the stock primary implicitly trusts the marketplace rotation key.
 const marketplacePublicKeyHex = "d3cbf3ecdddc060ad36f85f9621bb69c0b46f6dffedfba0bc0c09f6b5618c40e"
 
 type verificationKey [ed25519.PublicKeySize]byte
@@ -28,7 +34,10 @@ var defaultVerificationKeys = embeddedVerificationKeys(OmniviewPublicKeyHex, Add
 
 func embeddedVerificationKeys(primary, additional string) []verificationKey {
 	keys := []verificationKey{mustDecodePublicKey(primary)}
-	for _, raw := range strings.Split(additional+","+marketplacePublicKeyHex, ",") {
+	if strings.EqualFold(strings.TrimSpace(primary), stockPrimaryPublicKeyHex) {
+		keys = append(keys, mustDecodePublicKey(marketplacePublicKeyHex))
+	}
+	for _, raw := range strings.Split(additional, ",") {
 		if raw = strings.TrimSpace(raw); raw == "" {
 			continue
 		}
@@ -45,21 +54,36 @@ func mustDecodePublicKey(hexKey string) verificationKey {
 	if err != nil {
 		panic(fmt.Sprintf("failed to decode embedded public key: %v", err))
 	}
-	if len(key) != ed25519.PublicKeySize {
-		panic(fmt.Sprintf("invalid embedded public key length: got %d bytes, want %d", len(key), ed25519.PublicKeySize))
+	decoded, err := validatePublicKey(key)
+	if err != nil {
+		panic(fmt.Sprintf("invalid embedded public key: %v", err))
 	}
-	return verificationKey(key)
+	return decoded
+}
+
+func validatePublicKey(key []byte) (verificationKey, error) {
+	if len(key) != ed25519.PublicKeySize {
+		return verificationKey{}, fmt.Errorf("invalid public key length: got %d bytes, want %d", len(key), ed25519.PublicKeySize)
+	}
+	snapshot := verificationKey(key)
+	point, err := new(edwards25519.Point).SetBytes(snapshot[:])
+	if err != nil || !bytes.Equal(point.Bytes(), snapshot[:]) {
+		return verificationKey{}, errors.New("invalid Ed25519 public key encoding")
+	}
+	if new(edwards25519.Point).MultByCofactor(point).Equal(edwards25519.NewIdentityPoint()) == 1 {
+		return verificationKey{}, errors.New("low-order Ed25519 public key")
+	}
+	return snapshot, nil
 }
 
 // WithVerificationKey pins the client to a copy of key instead of the embedded keys.
-// An empty key uses the embedded keys. A nonempty key of the wrong size trusts no keys.
+// An empty key uses the embedded keys. A nonempty invalid key trusts no keys.
 func WithVerificationKey(key ed25519.PublicKey) Option {
 	var keys []verificationKey
-	switch len(key) {
-	case 0:
+	if len(key) == 0 {
 		keys = defaultVerificationKeys
-	case ed25519.PublicKeySize:
-		keys = []verificationKey{verificationKey(key)}
+	} else if decoded, err := validatePublicKey(key); err == nil {
+		keys = []verificationKey{decoded}
 	}
 	return Option{func(c *Client) { c.verificationKeys = keys }}
 }
