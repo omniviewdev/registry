@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,10 +75,11 @@ func fakeAPI(t *testing.T) *httptest.Server {
 			"success": true,
 			"data": []map[string]interface{}{
 				{
-					"id":        "ver-1",
-					"plugin_id": "test-plugin",
-					"version":   "1.0.0",
-					"visible":   true,
+					"id":           "ver-1",
+					"plugin_id":    "test-plugin",
+					"version":      "1.0.0",
+					"visible":      true,
+					"capabilities": []string{"resource", "resource/watch"},
 					"artifacts": map[string]interface{}{
 						"darwin_arm64": map[string]interface{}{
 							"checksum":     "abc123",
@@ -86,11 +89,13 @@ func fakeAPI(t *testing.T) *httptest.Server {
 						},
 					},
 				},
+				{"version": "0.9.0", "capabilities": []string{}},
+				{"version": "0.8.0", "capabilities": nil},
 			},
 			"pagination": map[string]interface{}{
 				"page":        1,
 				"per_page":    10,
-				"total":       1,
+				"total":       3,
 				"total_pages": 1,
 			},
 		})
@@ -101,10 +106,11 @@ func fakeAPI(t *testing.T) *httptest.Server {
 		writeJSON(w, map[string]interface{}{
 			"success": true,
 			"data": map[string]interface{}{
-				"id":        "ver-1",
-				"plugin_id": "test-plugin",
-				"version":   "1.0.0",
-				"visible":   true,
+				"id":           "ver-1",
+				"plugin_id":    "test-plugin",
+				"version":      "1.0.0",
+				"visible":      true,
+				"capabilities": []string{"resource", "resource/watch"},
 				"artifacts": map[string]interface{}{
 					"darwin_arm64": map[string]interface{}{
 						"checksum":     "abc123",
@@ -292,6 +298,60 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 
 // ─── Tests ──────────────────────────────────────────
 
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestClient_DefaultMarketplace(t *testing.T) {
+	client := NewClient(WithHTTPClient(&http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if want := "https://mkt.omniview.dev/v1/health"; r.URL.String() != want {
+			t.Errorf("health request: got %s, want %s", r.URL, want)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"success":true,"data":{"status":"ok"}}`)),
+		}, nil
+	})}))
+	if _, err := client.Health(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClient_ListPluginsSummary(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/plugins" || r.URL.Query().Get("summary") != "true" || r.URL.Query().Get("page") != "2" {
+			t.Errorf("unexpected catalog request: %s", r.URL)
+		}
+		writeJSON(w, map[string]interface{}{
+			"success": true,
+			"data": []map[string]interface{}{
+				{"id": "test-plugin", "latest_version": "1.2.0", "latest_release_at": "2026-01-02T03:04:05Z"},
+				{"id": "unknown-release-time", "latest_release_at": nil, "updated_at": "2026-02-03T00:00:00Z"},
+				{"id": "older-server", "updated_at": "2026-02-03T00:00:00Z"},
+			},
+			"pagination": map[string]int{"page": 2, "total_pages": 3},
+		})
+	}))
+	defer srv.Close()
+
+	result, err := NewClient(WithBaseURL(srv.URL)).ListPlugins(context.Background(), &ListOptions{Page: 2, Summary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Items) != 3 || result.Items[0].LatestVersion != "1.2.0" || result.Pagination.TotalPages != 3 {
+		t.Fatalf("unexpected catalog response: %+v", result)
+	}
+	want := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if got := result.Items[0].LatestReleaseAt; got == nil || !got.Equal(want) {
+		t.Errorf("LatestReleaseAt = %v, want %v", got, want)
+	}
+	for _, plugin := range result.Items[1:] {
+		if plugin.LatestReleaseAt != nil {
+			t.Errorf("%s: LatestReleaseAt = %v, want nil", plugin.ID, plugin.LatestReleaseAt)
+		}
+	}
+}
+
 func TestClient_Health(t *testing.T) {
 	srv := fakeAPI(t)
 	defer srv.Close()
@@ -391,12 +451,21 @@ func TestClient_ListVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListVersions() error: %v", err)
 	}
-	if len(result.Items) != 1 {
-		t.Fatalf("expected 1 version, got %d", len(result.Items))
+	if len(result.Items) != 3 {
+		t.Fatalf("expected 3 versions, got %d", len(result.Items))
 	}
 	v := result.Items[0]
 	if v.Version != "1.0.0" {
 		t.Fatalf("expected version 1.0.0, got %s", v.Version)
+	}
+	if !slices.Equal(v.Capabilities, []string{"resource", "resource/watch"}) {
+		t.Errorf("version declarations = %v", v.Capabilities)
+	}
+	if empty := result.Items[1].Capabilities; empty == nil || len(empty) != 0 {
+		t.Errorf("known-empty declarations = %#v", empty)
+	}
+	if unknown := result.Items[2].Capabilities; unknown != nil {
+		t.Errorf("unrecorded declarations = %#v, want nil", unknown)
 	}
 	if len(v.Artifacts) == 0 {
 		t.Fatal("expected artifacts map to be populated")
@@ -424,6 +493,12 @@ func TestClient_GetVersion(t *testing.T) {
 	}
 	if v.Version != "1.0.0" {
 		t.Fatalf("expected 1.0.0, got %s", v.Version)
+	}
+	if !slices.Equal(v.Capabilities, []string{"resource", "resource/watch"}) {
+		t.Errorf("version detail declarations = %v", v.Capabilities)
+	}
+	if v.PublishedAt != nil {
+		t.Errorf("legacy version detail publication time = %v, want nil", v.PublishedAt)
 	}
 	if v.Artifacts == nil {
 		t.Fatal("expected artifacts")
@@ -663,10 +738,18 @@ func TestClient_ReleaseChannels(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/plugins/test-plugin/versions":
-			if got := r.URL.Query().Get("channel"); got != "feature-abc" {
-				t.Errorf("channel = %q", got)
+			query := r.URL.Query()
+			if query.Get("channel") != "feature-abc" || query.Get("summary") != "true" || query.Get("per_page") != "8" {
+				t.Errorf("unexpected version summary request: %s", r.URL)
 			}
-			writeJSON(w, map[string]interface{}{"success": true, "data": []map[string]string{{"version": "1.0.1-feature-abc.1.1", "channel": "feature-abc"}}})
+			writeJSON(w, map[string]any{"success": true, "data": []map[string]any{{
+				"version":         "1.0.1-feature-abc.1.1",
+				"channel":         "feature-abc",
+				"published_at":    "2026-01-02T03:04:05Z",
+				"min_ide_version": "1.2.3",
+				"capabilities":    []string{"resource"},
+				"artifacts":       map[string]Artifact{"linux_arm64": {Checksum: "fixture-digest"}},
+			}}})
 		case "/v1/plugins/test-plugin/channels":
 			writeJSON(w, map[string]interface{}{"success": true, "data": []map[string]string{{"channel": "feature-abc", "branch": "feature/abc", "status": "active", "created_at": "2026-01-01T00:00:00Z"}}})
 		default:
@@ -675,9 +758,20 @@ func TestClient_ReleaseChannels(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := NewClient(WithBaseURL(srv.URL))
-	versions, err := c.ListVersions(context.Background(), "test-plugin", &ListOptions{Channel: "feature-abc"})
+	versions, err := c.ListVersions(context.Background(), "test-plugin", &ListOptions{
+		Channel: "feature-abc", Summary: true, PerPage: 8,
+	})
 	if err != nil || len(versions.Items) != 1 || versions.Items[0].Channel != "feature-abc" {
 		t.Fatalf("versions = %#v, error = %v", versions, err)
+	}
+	version := versions.Items[0]
+	wantPublished := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if version.PublishedAt == nil || !version.PublishedAt.Equal(wantPublished) {
+		t.Errorf("summary publication time = %v, want %v", version.PublishedAt, wantPublished)
+	}
+	if version.MinIDEVersion != "1.2.3" || version.Artifacts["linux_arm64"].Checksum != "fixture-digest" ||
+		!slices.Equal(version.Capabilities, []string{"resource"}) {
+		t.Errorf("summary decision fields = %#v", version)
 	}
 	channels, err := c.ListChannels(context.Background(), "test-plugin")
 	if err != nil || len(channels) != 1 || channels[0].Channel != "feature-abc" || channels[0].Branch != "feature/abc" || channels[0].CreatedAt.IsZero() {

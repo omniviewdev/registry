@@ -26,6 +26,9 @@ type Plugin struct {
 	Author        PluginAuthor   `json:"author"`
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`
+
+	// LatestReleaseAt is the publication time of LatestVersion in a catalog summary, when known.
+	LatestReleaseAt *time.Time `json:"latest_release_at"`
 }
 
 // PluginAuthor identifies the author of a plugin.
@@ -45,11 +48,14 @@ type PluginVersion struct {
 	Changelog     string              `json:"changelog"`
 	MinIDEVersion string              `json:"min_ide_version"`
 	MaxIDEVersion string              `json:"max_ide_version"`
-	Capabilities  []string            `json:"capabilities"`
+	Capabilities  []string            `json:"capabilities"` // Declaration IDs, not grants. Nil means unrecorded; [] means none.
 	Visible       bool                `json:"visible"`
 	Artifacts     map[string]Artifact `json:"artifacts,omitempty"`
 	CreatedAt     time.Time           `json:"created_at"`
 	UpdatedAt     time.Time           `json:"updated_at"`
+
+	// PublishedAt is the recorded publication time, if known.
+	PublishedAt *time.Time `json:"published_at"`
 }
 
 // Artifact represents a platform-specific build artifact.

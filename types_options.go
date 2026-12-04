@@ -19,6 +19,9 @@ type ListOptions struct {
 	Status         string
 	PluginID       string
 	Channel        string
+	// Summary requests compact plugin catalogs or version lists. Plugin summaries omit
+	// README and nested versions; version summaries omit release notes.
+	Summary bool
 }
 
 func (o *ListOptions) buildQuery() string {
@@ -55,6 +58,9 @@ func (o *ListOptions) buildQuery() string {
 	}
 	if o.Channel != "" {
 		q.Set("channel", o.Channel)
+	}
+	if o.Summary {
+		q.Set("summary", "true")
 	}
 	encoded := q.Encode()
 	if encoded == "" {
