@@ -873,3 +873,57 @@ func TestMultipartSubmissionMethods(t *testing.T) {
 		t.Fatalf("unexpected paths: %v", paths)
 	}
 }
+
+func TestClient_CreateSubmission_versionBounds(t *testing.T) {
+	const unbounded = `{"plugin_id":"test-plugin","version":"2.0.0","changelog":""}`
+	tests := []struct {
+		name     string
+		min, max string
+		wantBody string
+	}{
+		{name: "unset", wantBody: unbounded},
+		{
+			name: "both",
+			min:  "1.0.0",
+			max:  "2.5.0",
+			wantBody: `{"plugin_id":"test-plugin","version":"2.0.0","changelog":"",` +
+				`"min_ide_version":"1.0.0","max_ide_version":"2.5.0"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read body: %v", err)
+				}
+				if got := strings.TrimSpace(string(body)); got != tt.wantBody {
+					t.Errorf("body = %s, want %s", got, tt.wantBody)
+				}
+				writeJSON(w, map[string]interface{}{
+					"success": true,
+					"data": map[string]interface{}{
+						"id":              "sub-1",
+						"min_ide_version": tt.min,
+						"max_ide_version": tt.max,
+					},
+				})
+			}))
+			defer srv.Close()
+
+			c := NewClient(WithBaseURL(srv.URL))
+			sub, err := c.CreateSubmission(context.Background(), "omniview", &CreateSubmissionRequest{
+				PluginID:      "test-plugin",
+				Version:       "2.0.0",
+				MinIDEVersion: tt.min,
+				MaxIDEVersion: tt.max,
+			})
+			if err != nil {
+				t.Fatalf("CreateSubmission() error: %v", err)
+			}
+			if sub.MinIDEVersion != tt.min || sub.MaxIDEVersion != tt.max {
+				t.Fatalf("bounds = %q..%q, want %q..%q", sub.MinIDEVersion, sub.MaxIDEVersion, tt.min, tt.max)
+			}
+		})
+	}
+}
