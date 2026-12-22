@@ -12,6 +12,8 @@ type Submission struct {
 	PublisherID         string     `json:"publisher_id"`
 	PluginID            string     `json:"plugin_id"`
 	Version             string     `json:"version"`
+	MinIDEVersion       string     `json:"min_ide_version"`
+	MaxIDEVersion       string     `json:"max_ide_version"`
 	Status              string     `json:"status"`
 	ArtifactS3Prefix    string     `json:"artifact_s3_prefix"`
 	Metadata            string     `json:"metadata_json"`
@@ -29,9 +31,11 @@ type Submission struct {
 
 // CreateSubmissionRequest is the request body for creating a submission.
 type CreateSubmissionRequest struct {
-	PluginID  string `json:"plugin_id"`
-	Version   string `json:"version"`
-	Changelog string `json:"changelog"`
+	PluginID      string `json:"plugin_id"`
+	Version       string `json:"version"`
+	Changelog     string `json:"changelog"`
+	MinIDEVersion string `json:"min_ide_version,omitempty"` // Inclusive semver.
+	MaxIDEVersion string `json:"max_ide_version,omitempty"` // Inclusive semver.
 }
 
 // UploadURLRequest is the request body for generating presigned upload URLs.
