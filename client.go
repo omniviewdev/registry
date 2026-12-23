@@ -115,6 +115,12 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body interface
 
 // do performs an HTTP request and decodes the API envelope response.
 func (c *Client) do(ctx context.Context, method, path string, body io.Reader, dst interface{}) error {
+	return c.doLimited(ctx, method, path, body, dst, 0)
+}
+
+// doLimited is do with a bound on the size of a successful answer. Zero means
+// no bound. A larger refusal is cut off and still reported by its status.
+func (c *Client) doLimited(ctx context.Context, method, path string, body io.Reader, dst interface{}, maxBytes int64) error {
 	url := c.baseURL + path
 
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
@@ -133,13 +139,20 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ds
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	var answer io.Reader = resp.Body
+	if maxBytes > 0 {
+		answer = io.LimitReader(resp.Body, maxBytes+1)
+	}
+	respBody, err := io.ReadAll(answer)
 	if err != nil {
 		return fmt.Errorf("reading response: %w", err)
 	}
 
 	if resp.StatusCode >= 400 {
 		return newAPIError(resp.StatusCode, respBody)
+	}
+	if maxBytes > 0 && int64(len(respBody)) > maxBytes {
+		return fmt.Errorf("response is larger than %d bytes", maxBytes)
 	}
 
 	if dst == nil {
