@@ -915,7 +915,7 @@ func TestClient_CreateSubmission_versionBounds(t *testing.T) {
 func TestClient_APIErrorKeepsTheRefusalDetails(t *testing.T) {
 	const body = `{"type":"about:blank","title":"Bad Request","status":400,"success":false,` +
 		`"message":"Release notes required","code":"release_notes_required","field":"changelog",` +
-		`"reason":"empty","hint":"The draft is saved."}`
+		`"reason":"empty","hint":"The draft is saved.","submission_id":"sub-9"}`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -925,7 +925,7 @@ func TestClient_APIErrorKeepsTheRefusalDetails(t *testing.T) {
 	c := NewClient(WithBaseURL(srv.URL))
 	want := APIError{
 		StatusCode: 400, Message: "Release notes required", Code: "release_notes_required",
-		Field: "changelog", Reason: "empty", Hint: "The draft is saved.",
+		Field: "changelog", Reason: "empty", Hint: "The draft is saved.", SubmissionID: "sub-9",
 	}
 
 	_, single := c.SubmitForReview(context.Background(), "sub-1")
@@ -935,5 +935,17 @@ func TestClient_APIErrorKeepsTheRefusalDetails(t *testing.T) {
 		if !errors.As(err, &got) || *got != want {
 			t.Errorf("%s: error = %#v, want %#v", name, err, want)
 		}
+	}
+}
+
+func TestNewAPIErrorKeepsTheMessageBesideAWrongDetail(t *testing.T) {
+	got := newAPIError(http.StatusConflict, []byte(`{"code":7,"message":"taken","submission_id":"sub-9"}`))
+	want := APIError{StatusCode: http.StatusConflict, Message: "taken", SubmissionID: "sub-9"}
+	if *got != want {
+		t.Errorf("error = %#v, want %#v", *got, want)
+	}
+	const page = "<html>502</html>"
+	if got := newAPIError(http.StatusBadGateway, []byte(page)); got.Message != page {
+		t.Errorf("message = %q, want the body", got.Message)
 	}
 }

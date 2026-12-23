@@ -34,6 +34,9 @@ type APIError struct {
 	Field  string
 	Reason string
 	Hint   string
+	// SubmissionID names the submission that is in the way, with code
+	// "active_submission_exists".
+	SubmissionID string
 }
 
 func (e *APIError) Error() string {
@@ -49,13 +52,18 @@ func newAPIError(status int, body []byte) *APIError {
 		Field   string `json:"field"`
 		Reason  string `json:"reason"`
 		Hint    string `json:"hint"`
+
+		SubmissionID string `json:"submission_id"`
 	}
-	if json.Unmarshal(body, &p) != nil || p.Message == "" {
+	// A detail of another type leaves its field empty and must not lose the
+	// message. A body that is not JSON sets no field.
+	_ = json.Unmarshal(body, &p)
+	if p.Message == "" {
 		return &APIError{StatusCode: status, Message: string(body)}
 	}
 	return &APIError{
 		StatusCode: status, Message: p.Message,
-		Code: p.Code, Field: p.Field, Reason: p.Reason, Hint: p.Hint,
+		Code: p.Code, Field: p.Field, Reason: p.Reason, Hint: p.Hint, SubmissionID: p.SubmissionID,
 	}
 }
 

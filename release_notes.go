@@ -31,17 +31,22 @@ const (
 	ReleaseNotesNoText       ReleaseNotesReason = "no_text"
 )
 
-// Text describes the reason, to follow "because".
+// Text describes the reason, to follow "because". It is "" for the zero value,
+// which refuses nothing.
 func (r ReleaseNotesReason) Text() string {
 	switch r {
+	case "":
+		return ""
 	case ReleaseNotesEmpty:
 		return "the changelog is empty or was not sent"
 	case ReleaseNotesHeadingsOnly:
 		return "the changelog has only headings, with no text under them"
 	case ReleaseNotesCommentsOnly:
 		return "the changelog has only HTML comments"
-	default:
+	case ReleaseNotesNoText:
 		return "the changelog has no letters or digits outside headings and comments"
+	default:
+		return "the changelog was not accepted as release notes"
 	}
 }
 
@@ -133,8 +138,14 @@ func cutLine(s string) (line, rest string) {
 	return strings.TrimRight(line, "\r"), rest
 }
 
+// hasLetterOrDigit also counts a character this toolchain does not know: its
+// Unicode tables can be older than the server's, and the client must not refuse
+// what the server accepts.
 func hasLetterOrDigit(s string) bool {
-	return strings.IndexFunc(s, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) >= 0
+	return strings.IndexFunc(s, func(r rune) bool {
+		return unicode.IsLetter(r) || unicode.IsNumber(r) ||
+			!unicode.In(r, unicode.M, unicode.P, unicode.S, unicode.Z, unicode.Cc, unicode.Cf, unicode.Co, unicode.Cs)
+	}) >= 0
 }
 
 // hasReleaseText reports whether a letter or digit remains outside headings. A
