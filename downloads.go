@@ -44,16 +44,6 @@ func (c *Client) GetDownloadURL(ctx context.Context, pluginID, version, arch str
 	return "", fmt.Errorf("unexpected status %d from download endpoint", resp.StatusCode)
 }
 
-// RecordDownload records a download event for analytics.
-func (c *Client) RecordDownload(ctx context.Context, pluginID, version, arch string) error {
-	body := map[string]string{
-		"plugin_id": pluginID,
-		"version":   version,
-		"arch":      arch,
-	}
-	return c.post(ctx, fmt.Sprintf("/v1/plugins/%s/downloads", pluginID), body, nil)
-}
-
 // GetDownloadStats returns aggregate download stats for a plugin.
 func (c *Client) GetDownloadStats(ctx context.Context, pluginID string) (*DownloadStats, error) {
 	var ds DownloadStats

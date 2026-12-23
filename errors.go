@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -26,10 +27,44 @@ var (
 type APIError struct {
 	StatusCode int
 	Message    string
+	// Code, Field, Reason and Hint are set only for refusals a client can act
+	// on, such as code "release_notes_required". Message already includes what
+	// Hint says.
+	Code   string
+	Field  string
+	Reason string
+	Hint   string
+	// SubmissionID names the submission that is in the way, with code
+	// "active_submission_exists".
+	SubmissionID string
 }
 
 func (e *APIError) Error() string {
 	return fmt.Sprintf("registry API error %d: %s", e.StatusCode, e.Message)
+}
+
+// newAPIError reads the error body of a refused request. A body that is not the
+// API's JSON becomes the message as it is.
+func newAPIError(status int, body []byte) *APIError {
+	var p struct {
+		Message string `json:"message"`
+		Code    string `json:"code"`
+		Field   string `json:"field"`
+		Reason  string `json:"reason"`
+		Hint    string `json:"hint"`
+
+		SubmissionID string `json:"submission_id"`
+	}
+	// A detail of another type leaves its field empty and must not lose the
+	// message. A body that is not JSON sets no field.
+	_ = json.Unmarshal(body, &p)
+	if p.Message == "" {
+		return &APIError{StatusCode: status, Message: string(body)}
+	}
+	return &APIError{
+		StatusCode: status, Message: p.Message,
+		Code: p.Code, Field: p.Field, Reason: p.Reason, Hint: p.Hint, SubmissionID: p.SubmissionID,
+	}
 }
 
 // IsNotFound returns true if the error is a 404 API error.
