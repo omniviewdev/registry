@@ -139,11 +139,7 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, ds
 	}
 
 	if resp.StatusCode >= 400 {
-		var envelope apiResponse
-		if json.Unmarshal(respBody, &envelope) == nil && envelope.Message != "" {
-			return &APIError{StatusCode: resp.StatusCode, Message: envelope.Message}
-		}
-		return &APIError{StatusCode: resp.StatusCode, Message: string(respBody)}
+		return newAPIError(resp.StatusCode, respBody)
 	}
 
 	if dst == nil {
@@ -187,11 +183,7 @@ func (c *Client) getList(ctx context.Context, path string, dst interface{}) (*Pa
 	}
 
 	if resp.StatusCode >= 400 {
-		var envelope apiResponse
-		if json.Unmarshal(respBody, &envelope) == nil && envelope.Message != "" {
-			return nil, &APIError{StatusCode: resp.StatusCode, Message: envelope.Message}
-		}
-		return nil, &APIError{StatusCode: resp.StatusCode, Message: string(respBody)}
+		return nil, newAPIError(resp.StatusCode, respBody)
 	}
 
 	var envelope apiResponse

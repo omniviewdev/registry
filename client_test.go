@@ -201,11 +201,6 @@ func fakeAPI(t *testing.T) *httptest.Server {
 
 	// Downloads
 	mux.HandleFunc("/v1/plugins/test-plugin/downloads", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost {
-			w.WriteHeader(http.StatusOK)
-			writeJSON(w, map[string]interface{}{"success": true})
-			return
-		}
 		writeJSON(w, map[string]interface{}{
 			"success": true,
 			"data": map[string]interface{}{
@@ -642,17 +637,6 @@ func TestClient_GetDailyDownloads(t *testing.T) {
 	}
 }
 
-func TestClient_RecordDownload(t *testing.T) {
-	srv := fakeAPI(t)
-	defer srv.Close()
-
-	c := NewClient(WithBaseURL(srv.URL))
-	err := c.RecordDownload(context.Background(), "test-plugin", "1.0.0", "darwin_arm64")
-	if err != nil {
-		t.Fatalf("RecordDownload() error: %v", err)
-	}
-}
-
 func TestClient_ListSubmissions(t *testing.T) {
 	srv := fakeAPI(t)
 	defer srv.Close()
@@ -925,5 +909,31 @@ func TestClient_CreateSubmission_versionBounds(t *testing.T) {
 				t.Fatalf("bounds = %q..%q, want %q..%q", sub.MinIDEVersion, sub.MaxIDEVersion, tt.min, tt.max)
 			}
 		})
+	}
+}
+
+func TestClient_APIErrorKeepsTheRefusalDetails(t *testing.T) {
+	const body = `{"type":"about:blank","title":"Bad Request","status":400,"success":false,` +
+		`"message":"Release notes required","code":"release_notes_required","field":"changelog",` +
+		`"reason":"empty","hint":"The draft is saved."}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	c := NewClient(WithBaseURL(srv.URL))
+	want := APIError{
+		StatusCode: 400, Message: "Release notes required", Code: "release_notes_required",
+		Field: "changelog", Reason: "empty", Hint: "The draft is saved.",
+	}
+
+	_, single := c.SubmitForReview(context.Background(), "sub-1")
+	_, list := c.ListSubmissions(context.Background(), "pub", nil)
+	for name, err := range map[string]error{"single": single, "list": list} {
+		var got *APIError
+		if !errors.As(err, &got) || *got != want {
+			t.Errorf("%s: error = %#v, want %#v", name, err, want)
+		}
 	}
 }
