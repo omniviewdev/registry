@@ -9,14 +9,14 @@ import (
 func (c *Client) ListPlugins(ctx context.Context, opts *ListOptions) (ListResult[Plugin], error) {
 	path := "/v1/plugins" + opts.buildQuery()
 	var items []Plugin
-	pag, err := c.getList(ctx, path, &items)
+	envelope, err := c.getList(ctx, path, &items)
 	if err != nil {
 		return ListResult[Plugin]{}, err
 	}
 	if items == nil {
 		items = []Plugin{}
 	}
-	return ListResult[Plugin]{Items: items, Pagination: pag}, nil
+	return ListResult[Plugin]{Items: items, Pagination: envelope.Pagination, SignInRequired: envelope.SignInRequired}, nil
 }
 
 // GetPlugin returns a single plugin by ID.

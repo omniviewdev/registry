@@ -87,11 +87,11 @@ func (c *Client) ListSubmissions(ctx context.Context, publisherSlug string, opts
 		path += opts.buildQuery()
 	}
 	var items []Submission
-	pg, err := c.getList(ctx, path, &items)
+	envelope, err := c.getList(ctx, path, &items)
 	if err != nil {
 		return ListResult[Submission]{}, err
 	}
-	return ListResult[Submission]{Items: items, Pagination: pg}, nil
+	return ListResult[Submission]{Items: items, Pagination: envelope.Pagination}, nil
 }
 
 // SubmitForReview transitions a submission to pending review.
