@@ -27,12 +27,12 @@ func (c *Client) CheckPublisherAccess(ctx context.Context, slug string) (*Publis
 func (c *Client) ListPublisherPlugins(ctx context.Context, slug string, opts *ListOptions) (ListResult[Plugin], error) {
 	path := fmt.Sprintf("/v1/publishers/%s/plugins", slug) + opts.buildQuery()
 	var items []Plugin
-	pag, err := c.getList(ctx, path, &items)
+	envelope, err := c.getList(ctx, path, &items)
 	if err != nil {
 		return ListResult[Plugin]{}, err
 	}
 	if items == nil {
 		items = []Plugin{}
 	}
-	return ListResult[Plugin]{Items: items, Pagination: pag}, nil
+	return ListResult[Plugin]{Items: items, Pagination: envelope.Pagination}, nil
 }

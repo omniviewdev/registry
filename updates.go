@@ -33,6 +33,19 @@ const (
 	UpdateCurrent UpdateStatus = "current"
 	// UpdateNotFound means the plugin is missing or not public.
 	UpdateNotFound UpdateStatus = "not_found"
+	// UpdateSignInRequired is only for shared plugins: a member of the publisher has to sign in with GitHub again.
+	UpdateSignInRequired UpdateStatus = "sign_in_required"
+)
+
+// UpdateOffer says what a person is offered of a shared plugin. UpdateCurrent alone does not tell being up to date from
+// being offered nothing. It is empty for a public plugin, and a newer registry may send values that have no constant here.
+type UpdateOffer string
+
+const (
+	OfferNewer      UpdateOffer = "newer"
+	OfferCurrent    UpdateOffer = "current"
+	OfferNone       UpdateOffer = "none"
+	OfferHostTooOld UpdateOffer = "omniview_too_old"
 )
 
 // UpdateTarget is the release an update check offers.
@@ -73,6 +86,7 @@ type BlockedUpdate struct {
 type PluginUpdate struct {
 	ID     string       `json:"id"`
 	Status UpdateStatus `json:"status"`
+	Offer  UpdateOffer  `json:"offer,omitempty"`
 	// ChannelActive is false when the requested feature channel is not active.
 	ChannelActive bool `json:"channel_active"`
 	// InstalledWithdrawn means the installed version is hidden or deleted.
@@ -146,7 +160,7 @@ func (c *Client) checkUpdateBatch(ctx context.Context, platform string, batch []
 			return nil, fmt.Errorf("registry answered plugin %q where %q was asked", r.ID, batch[i].ID)
 		}
 		switch r.Status {
-		case UpdateCurrent, UpdateNotFound:
+		case UpdateCurrent, UpdateNotFound, UpdateSignInRequired:
 		case UpdateAvailable:
 			if r.Target == nil {
 				return nil, fmt.Errorf("registry offered an update without a target for plugin %q", r.ID)

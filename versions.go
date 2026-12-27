@@ -10,14 +10,14 @@ import (
 func (c *Client) ListVersions(ctx context.Context, pluginID string, opts *ListOptions) (ListResult[PluginVersion], error) {
 	path := fmt.Sprintf("/v1/plugins/%s/versions", pluginID) + opts.buildQuery()
 	var items []PluginVersion
-	pag, err := c.getList(ctx, path, &items)
+	envelope, err := c.getList(ctx, path, &items)
 	if err != nil {
 		return ListResult[PluginVersion]{}, err
 	}
 	if items == nil {
 		items = []PluginVersion{}
 	}
-	return ListResult[PluginVersion]{Items: items, Pagination: pag}, nil
+	return ListResult[PluginVersion]{Items: items, Pagination: envelope.Pagination}, nil
 }
 
 // GetVersion returns a specific version of a plugin.

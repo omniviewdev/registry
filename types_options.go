@@ -81,14 +81,18 @@ type Pagination struct {
 type ListResult[T any] struct {
 	Items      []T         `json:"items"`
 	Pagination *Pagination `json:"pagination,omitempty"`
+	// SignInRequired is set by the registry of shared plugins when a member of a publisher would see more after signing in
+	// with GitHub again.
+	SignInRequired bool `json:"sign_in_required,omitempty"`
 }
 
 // apiResponse is the envelope used by the API.
 type apiResponse struct {
-	Success    bool            `json:"success"`
-	Data       json.RawMessage `json:"data,omitempty"`
-	Message    string          `json:"message,omitempty"`
-	Pagination *Pagination     `json:"pagination,omitempty"`
+	Success        bool            `json:"success"`
+	Data           json.RawMessage `json:"data,omitempty"`
+	Message        string          `json:"message,omitempty"`
+	Pagination     *Pagination     `json:"pagination,omitempty"`
+	SignInRequired bool            `json:"sign_in_required,omitempty"`
 }
 
 // HealthStatus represents the API health check response.

@@ -175,7 +175,7 @@ func (c *Client) doLimited(ctx context.Context, method, path string, body io.Rea
 }
 
 // getList performs a GET and decodes a paginated list response.
-func (c *Client) getList(ctx context.Context, path string, dst interface{}) (*Pagination, error) {
+func (c *Client) getList(ctx context.Context, path string, dst interface{}) (*apiResponse, error) {
 	url := c.baseURL + path
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -211,7 +211,7 @@ func (c *Client) getList(ctx context.Context, path string, dst interface{}) (*Pa
 			return nil, fmt.Errorf("decoding response data: %w", err)
 		}
 	}
-	return envelope.Pagination, nil
+	return &envelope, nil
 }
 
 // bytesReader wraps a byte slice as an io.Reader.

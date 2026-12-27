@@ -29,7 +29,29 @@ type Plugin struct {
 
 	// LatestReleaseAt is the publication time of LatestVersion in a catalog summary, when known.
 	LatestReleaseAt *time.Time `json:"latest_release_at"`
+
+	// The fields below are set only by the registry of plugins shared with a person.
+
+	// GroupNames are the person's tester groups. A member of the publisher has access without one.
+	GroupNames []string `json:"group_names,omitempty"`
+	// OfferedUntil is when testers stop being offered the latest build. Nil for a member of the publisher.
+	OfferedUntil *time.Time `json:"offered_until,omitempty"`
+	// Unavailable says why there is no latest build for this person.
+	Unavailable UnavailableReason `json:"unavailable,omitempty"`
 }
+
+// UnavailableReason says why a shared plugin has no build that a person can use. A newer registry may send values that
+// have no constant here.
+type UnavailableReason string
+
+const (
+	// UnavailableNoBuild means that no build is offered to the person, or all of them are too old.
+	UnavailableNoBuild UnavailableReason = "no_build"
+	// UnavailableHostTooOld means that the newest build needs a newer Omniview.
+	UnavailableHostTooOld UnavailableReason = "omniview_too_old"
+	// UnavailableIncompatible means that no build runs on this Omniview, for another reason.
+	UnavailableIncompatible UnavailableReason = "incompatible"
+)
 
 // PluginAuthor identifies the author of a plugin.
 type PluginAuthor struct {
@@ -56,6 +78,8 @@ type PluginVersion struct {
 
 	// PublishedAt is the recorded publication time, if known.
 	PublishedAt *time.Time `json:"published_at"`
+	// TestNotes says what testers of a shared build should try.
+	TestNotes string `json:"test_notes,omitempty"`
 }
 
 // Artifact represents a platform-specific build artifact.

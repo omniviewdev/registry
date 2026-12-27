@@ -9,14 +9,14 @@ import (
 func (c *Client) ListReviews(ctx context.Context, pluginID string, opts *ListOptions) (ListResult[Review], error) {
 	path := fmt.Sprintf("/v1/plugins/%s/reviews", pluginID) + opts.buildQuery()
 	var items []Review
-	pag, err := c.getList(ctx, path, &items)
+	envelope, err := c.getList(ctx, path, &items)
 	if err != nil {
 		return ListResult[Review]{}, err
 	}
 	if items == nil {
 		items = []Review{}
 	}
-	return ListResult[Review]{Items: items, Pagination: pag}, nil
+	return ListResult[Review]{Items: items, Pagination: envelope.Pagination}, nil
 }
 
 // CreateReview creates a review for a plugin. Requires authentication (WithToken).
