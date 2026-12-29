@@ -952,12 +952,15 @@ func TestNewAPIErrorKeepsTheMessageBesideAWrongDetail(t *testing.T) {
 
 func TestClient_ListVersionsReadsTheReleaseAsData(t *testing.T) {
 	const release = `{"schema":"omniview.release/v2","version":"1.0.0","later":[1]}`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.RawQuery; got != "release=true" {
+			t.Errorf("query = %q, want the release asked for", got)
+		}
 		_, _ = w.Write([]byte(`{"success":true,"data":[{"version":"1.0.0","release":` + release + `},{"version":"0.9.0"}]}`))
 	}))
 	defer srv.Close()
 
-	result, err := NewClient(WithBaseURL(srv.URL)).ListVersions(context.Background(), "test-plugin", nil)
+	result, err := NewClient(WithBaseURL(srv.URL)).ListVersions(context.Background(), "test-plugin", &ListOptions{Release: true})
 	if err != nil {
 		t.Fatalf("ListVersions() error: %v", err)
 	}

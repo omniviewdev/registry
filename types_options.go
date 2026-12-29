@@ -22,6 +22,8 @@ type ListOptions struct {
 	// Summary requests compact plugin catalogs or version lists. Plugin summaries omit
 	// README and nested versions; version summaries omit release notes.
 	Summary bool
+	// Release adds the release as data to each version of a list. Summary wins over it.
+	Release bool
 }
 
 func (o *ListOptions) buildQuery() string {
@@ -61,6 +63,9 @@ func (o *ListOptions) buildQuery() string {
 	}
 	if o.Summary {
 		q.Set("summary", "true")
+	}
+	if o.Release {
+		q.Set("release", "true")
 	}
 	encoded := q.Encode()
 	if encoded == "" {
