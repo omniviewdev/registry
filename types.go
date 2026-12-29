@@ -1,6 +1,9 @@
 package registry
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Plugin represents a plugin in the registry.
 type Plugin struct {
@@ -80,6 +83,9 @@ type PluginVersion struct {
 	PublishedAt *time.Time `json:"published_at"`
 	// TestNotes says what testers of a shared build should try.
 	TestNotes string `json:"test_notes,omitempty"`
+	// Release is the release as data (schema omniview.release/v1), as the publisher sent it. Nil means none. It comes
+	// with the changelog, so ListOptions.Summary leaves it out.
+	Release json.RawMessage `json:"release,omitempty"`
 }
 
 // Artifact represents a platform-specific build artifact.
